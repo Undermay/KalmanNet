@@ -1,4 +1,7 @@
 import torch
+import os
+os.environ["KMP_DUPLICATE_LIB_OK"] = "TRUE"
+
 from datetime import datetime
 
 from Filters.EKF_test import EKFTest
@@ -12,7 +15,7 @@ f, h, h_nonlinear, Q_structure, R_structure
 from Pipelines.Pipeline_EKF import Pipeline_EKF
 
 from KNet.KalmanNet_nn import KalmanNetNN
-
+# 带非线性观测的洛伦兹模型
 print("Pipeline Start")
 ################
 ### Get Time ###

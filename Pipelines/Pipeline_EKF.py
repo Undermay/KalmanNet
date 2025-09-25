@@ -7,7 +7,12 @@ import torch
 import torch.nn as nn
 import random
 import time
+# 添加当前工作目录到Python路径，确保能正确导入Plot模块
+import sys
+import os
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from Plot import Plot_extended
+from KNet.KalmanNet_nn import KalmanNetNN
 
 
 class Pipeline_EKF:
@@ -95,14 +100,14 @@ class Pipeline_EKF:
                 MSE_cv_linear_LOSS = torch.zeros([self.N_CV])
 
             # Randomly select N_B training sequences
-            assert self.N_B <= self.N_E # N_B must be smaller than N_E
+            assert self.N_B <= self.N_E # N_B must be smaller than N_E 确保 batch 大小不超过总样本数
             n_e = random.sample(range(self.N_E), k=self.N_B)
             ii = 0
             for index in n_e:
-                if self.args.randomLength:
-                    y_training_batch[ii,:,train_lengthMask[index,:]] = train_input[index,:,train_lengthMask[index,:]]
+                if self.args.randomLength:#只复制掩码为 True 的时间步
+                    y_training_batch[ii,:,train_lengthMask[index,:]] = train_input[index,:,train_lengthMask[index,:]]#只复制掩码为 True 的时间步
                     train_target_batch[ii,:,train_lengthMask[index,:]] = train_target[index,:,train_lengthMask[index,:]]
-                else:
+                else:#直接复制整个序列到 batch
                     y_training_batch[ii,:,:] = train_input[index]
                     train_target_batch[ii,:,:] = train_target[index]
                 ii += 1
@@ -123,12 +128,17 @@ class Pipeline_EKF:
             for t in range(0, SysModel.T):
                 x_out_training_batch[:, :, t] = torch.squeeze(self.model(torch.unsqueeze(y_training_batch[:, :, t],2)))
             
+            # 检查模型输出是否有NaN
+            if torch.isnan(x_out_training_batch).any() or torch.isinf(x_out_training_batch).any():
+                print("Warning: NaN/Inf detected in model output, skipping this batch")
+                continue
+            
             # Compute Training Loss
             MSE_trainbatch_linear_LOSS = 0
-            if (self.args.CompositionLoss):
-                y_hat = torch.zeros([self.N_B, SysModel.n, SysModel.T])
+            if (self.args.CompositionLoss): #将状态预测损失和观测预测损失按比例结合
+                y_hat = torch.zeros([self.N_B, SysModel.n, SysModel.T]).to(self.device)
                 for t in range(SysModel.T):
-                    y_hat[:,:,t] = torch.squeeze(SysModel.h(torch.unsqueeze(x_out_training_batch[:,:,t])))
+                    y_hat[:,:,t] = torch.squeeze(SysModel.h(torch.unsqueeze(x_out_training_batch[:,:,t], 2)))
 
                 if(MaskOnState):### FIXME: composition loss, y_hat may have different mask with x
                     if self.args.randomLength:
@@ -170,7 +180,7 @@ class Pipeline_EKF:
                         MSE_trainbatch_linear_LOSS = self.loss_fn(x_out_training_batch, train_target_batch)
 
             # dB Loss
-            self.MSE_train_linear_epoch[ti] = MSE_trainbatch_linear_LOSS.item()
+            self.MSE_train_linear_epoch[ti] = MSE_trainbatch_linear_LOSS.item()#计算得到的批次训练损失 MSE_trainbatch_linear_LOSS存到数组的第 ti 个位置
             self.MSE_train_dB_epoch[ti] = 10 * torch.log10(self.MSE_train_linear_epoch[ti])
 
             ##################
@@ -186,15 +196,31 @@ class Pipeline_EKF:
             # Backward pass: compute gradient of the loss with respect to model
             # parameters
             MSE_trainbatch_linear_LOSS.backward(retain_graph=True)
-
-            # Calling the step function on an Optimizer makes an update to its
-            # parameters
-            self.optimizer.step()
+            
+            # 添加梯度裁剪以防止梯度爆炸
+            torch.nn.utils.clip_grad_norm_(self.model.parameters(), max_norm=1.0)
+            
+            # 检查梯度是否为NaN
+            grad_nan = False
+            for name, param in self.model.named_parameters():
+                if param.grad is not None:
+                    if torch.isnan(param.grad).any() or torch.isinf(param.grad).any():
+                        grad_nan = True
+                        print(f"Warning: NaN/Inf gradient detected in {name}, skipping optimization step")
+                        break
+            
+            # 只有在梯度正常时才更新参数
+            if not grad_nan:
+                # Calling the step function on an Optimizer makes an update to its
+                # parameters
+                self.optimizer.step()
+            else:
+                print("Skipping optimization step due to NaN/Inf gradients")
             # self.scheduler.step(self.MSE_cv_dB_epoch[ti])
 
-            #################################
-            ### Validation Sequence Batch ###
-            #################################
+           
+           
+
 
             # Cross Validation Mode
             self.model.eval()
@@ -267,17 +293,22 @@ class Pipeline_EKF:
      randomInit=False,test_init=None,load_model=False,load_model_path=None,\
         test_lengthMask=None):
         # Load model
+        import torch.serialization
+        # 添加安全全局类以允许加载模型
+        torch.serialization.add_safe_globals([KalmanNetNN])
         if load_model:
-            self.model = torch.load(load_model_path, map_location=self.device) 
+            self.model = torch.load(load_model_path, map_location=self.device, weights_only=False) 
         else:
-            self.model = torch.load(path_results+'best-model.pt', map_location=self.device) 
-
+            self.model = torch.load(path_results+'best-model.pt', map_location=self.device, weights_only=False) 
+        
+        # 获取测试样本数量和时间序列长度
         self.N_T = test_input.shape[0]
         SysModel.T_test = test_input.size()[-1]
+        # 预分配存储空间
         self.MSE_test_linear_arr = torch.zeros([self.N_T])
         x_out_test = torch.zeros([self.N_T, SysModel.m,SysModel.T_test]).to(self.device)
 
-        if MaskOnState:
+        if MaskOnState:#只关注True状态分量
             mask = torch.tensor([True,False,False])
             if SysModel.m == 2: 
                 mask = torch.tensor([True,False])
@@ -296,7 +327,7 @@ class Pipeline_EKF:
 
         if (randomInit):
             self.model.InitSequence(test_init, SysModel.T_test)               
-        else:
+        else: # m1x_0系统模型的初始状态均值向量
             self.model.InitSequence(SysModel.m1x_0.reshape(1,SysModel.m,1).repeat(self.N_T,1,1), SysModel.T_test)         
         
         for t in range(0, SysModel.T_test):
@@ -304,7 +335,11 @@ class Pipeline_EKF:
         
         end = time.time()
         t = end - start
-
+# 这两层参数组合形成了四种不同的损失计算策略：
+# 1. 对所有状态计算损失 + 固定长度序列 ：适用于标准测试场景
+# 2. 对所有状态计算损失 + 变长序列 ：适用于实际应用中序列长度不一致的场景
+# 3. 只对特定状态计算损失 + 固定长度序列 ：适用于重点关注某一状态（如位置）精度的场景
+# 4. 只对特定状态计算损失 + 变长序列 ：适用于上述两种情况的组合场景
         # MSE loss
         for j in range(self.N_T):# cannot use batch due to different length and std computation  
             if(MaskOnState):

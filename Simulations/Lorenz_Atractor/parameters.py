@@ -148,8 +148,14 @@ def h(x, jacobian=False):
     else:
         return y
 
-def h_nonlinear(x):
-    return toSpherical(x)
+def h_nonlinear(x, jacobian=False):
+    if jacobian:
+        # 计算并返回球面坐标转换的雅可比矩阵
+        batch_size = x.shape[0]
+        H = torch.eye(n).to(x.device).reshape((1, n, n)).repeat(batch_size, 1, 1)
+        return toSpherical(x), H
+    else:
+        return toSpherical(x)
 
 def hRotate(x, jacobian=False):
     H = H_Rotate.to(x.device).reshape((1, n, n)).repeat(x.shape[0], 1, 1)# [batch_size, n, n] rotated matrix

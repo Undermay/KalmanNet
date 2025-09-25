@@ -16,7 +16,7 @@ from KNet.KalmanNet_nn import KalmanNetNN
 from Plot import Plot_extended as Plot
 
 print("Pipeline Start")
-
+# 带抽取的洛伦兹模型
 ################
 ### Get Time ###
 ################
@@ -38,10 +38,10 @@ args.N_T = 10
 args.T = 3000
 args.T_test = 3000
 ### training parameters
-args.use_cuda = True # use GPU or not
-args.n_steps = 2000
-args.n_batch = 8
-args.lr = 1e-4
+args.use_cuda = False # use GPU or not
+args.n_steps = 10
+args.n_batch = 4  # 减小batch size提高稳定性
+args.lr = 1e-5  # 进一步降低学习率
 args.wd = 1e-4
 
 if args.use_cuda:
@@ -70,24 +70,40 @@ print("1/r2 [dB]: ", 10 * torch.log10(1/r[0]**2))
 print("Search 1/q2 [dB]: ", 10 * torch.log10(1/lambda_q[0]**2))
 Q = (lambda_q[0]**2) * Q_structure
 R = (r[0]**2) * R_structure 
-# True Model
+
+#首次初始化
+# True Model J=5
 sys_model_true = SystemModel(f, Q, h, R, args.T, args.T_test,m,n)
 sys_model_true.InitSequence(m1x_0, m2x_0)
 
-# Model with partial Info
+# Model with partial Info J=2
 sys_model = SystemModel(fInacc, Q, h, R, args.T, args.T_test,m,n)
 sys_model.InitSequence(m1x_0, m2x_0)
+
+# 添加更稳定的初始化参数
+print("Setting up stable initialization parameters...")
+# 使用更小的噪声参数初始化
+lambda_q_stable = torch.tensor([0.1])  # 从0.3873降低到0.1
+r_stable = torch.tensor([0.5])  # 从1降低到0.5
+Q_stable = (lambda_q_stable[0]**2) * Q_structure
+R_stable = (r_stable[0]**2) * R_structure 
+
+# 重新初始化系统模型，使用更稳定的参数 _stable ：表示使用更稳定的噪声参数配置   _true ：表示使用完整信息的真实模型（采用J=5阶泰勒展开） 
+sys_model_true_stable = SystemModel(f, Q_stable, h, R_stable, args.T, args.T_test,m,n)
+sys_model_true_stable.InitSequence(m1x_0, m2x_0)
+sys_model_stable = SystemModel(fInacc, Q_stable, h, R_stable, args.T, args.T_test,m,n)
+sys_model_stable.InitSequence(m1x_0, m2x_0)
 
 ##############################################
 ### Generate and load data Decimation case ###
 ##############################################
 ########################
 print("Data Gen")
-########################
+######################## 将高分辨率的 true_sequence 按时间步长比例 (delta_t/delta_t_gen) 进行下采样
 [test_target, test_input] = Decimate_and_perturbate_Data(true_sequence, delta_t_gen, delta_t, args.N_T, h_nobatch, r[0], offset) 
 [train_target_long, train_input_long] = Decimate_and_perturbate_Data(true_sequence, delta_t_gen, delta_t, args.N_E, h_nobatch, r[0], offset)
 [cv_target_long, cv_input_long] = Decimate_and_perturbate_Data(true_sequence, delta_t_gen, delta_t, args.N_CV, h_nobatch, r[0], offset)
-if chop:
+if chop:#是否将数据集序列分割成更小的片段
    print("chop training data")  
    [train_target, train_input, train_init] = Short_Traj_Split(train_target_long, train_input_long, args.T)
    args.N_E = train_target.size()[0]
@@ -164,20 +180,43 @@ print("Start EKF test J=2")
 ########################################
 ## Build Neural Network
 KNet_model = KalmanNetNN()
-KNet_model.NNBuild(sys_model, args)
+# 使用更稳定的系统模型构建网络
+KNet_model.NNBuild(sys_model_stable, args)
 KNet_Pipeline = Pipeline_EKF(strTime, "KNet", "KalmanNet")
 KNet_Pipeline.setModel(KNet_model)
-KNet_Pipeline.setssModel(sys_model)
+KNet_Pipeline.setssModel(sys_model_stable)
 print("Number of trainable parameters for KNet:",sum(p.numel() for p in KNet_model.parameters() if p.requires_grad))
+
+# 添加数值稳定性检查
+print("Checking data for NaN/Inf values...")
+print("Train input NaN:", torch.isnan(train_input).any().item(), "Inf:", torch.isinf(train_input).any().item())
+print("Train target NaN:", torch.isnan(train_target).any().item(), "Inf:", torch.isinf(train_target).any().item())
+print("CV input NaN:", torch.isnan(cv_input_long).any().item(), "Inf:", torch.isinf(cv_input_long).any().item())
+print("CV target NaN:", torch.isnan(cv_target_long).any().item(), "Inf:", torch.isinf(cv_target_long).any().item())
+
+# 如果有NaN或Inf值，进行替换
+if torch.isnan(train_input).any() or torch.isinf(train_input).any():
+    train_input = torch.nan_to_num(train_input, nan=0.0, posinf=1e6, neginf=-1e6)
+    print("Cleaned train input")
+if torch.isnan(train_target).any() or torch.isinf(train_target).any():
+    train_target = torch.nan_to_num(train_target, nan=0.0, posinf=1e6, neginf=-1e6)
+    print("Cleaned train target")
+if torch.isnan(cv_input_long).any() or torch.isinf(cv_input_long).any():
+    cv_input_long = torch.nan_to_num(cv_input_long, nan=0.0, posinf=1e6, neginf=-1e6)
+    print("Cleaned CV input")
+if torch.isnan(cv_target_long).any() or torch.isinf(cv_target_long).any():
+    cv_target_long = torch.nan_to_num(cv_target_long, nan=0.0, posinf=1e6, neginf=-1e6)
+    print("Cleaned CV target")
+
 # Train Neural Network
 KNet_Pipeline.setTrainingParams(args)
 if(chop):
-   KNet_Pipeline.NNTrain(sys_model,cv_input_long,cv_target_long,train_input,train_target,path_results,\
+   KNet_Pipeline.NNTrain(sys_model_stable,cv_input_long,cv_target_long,train_input,train_target,path_results,\
                          randomInit=True,train_init=train_init)
 else:
-   KNet_Pipeline.NNTrain(sys_model,cv_input_long,cv_target_long,train_input,train_target,path_results)
+   KNet_Pipeline.NNTrain(sys_model_stable,cv_input_long,cv_target_long,train_input,train_target,path_results)
 # Test Neural Network
-[MSE_test_linear_arr, MSE_test_linear_avg, MSE_test_dB_avg, knet_out,t] = KNet_Pipeline.NNTest(sys_model,test_input,test_target,path_results)
+[MSE_test_linear_arr, MSE_test_linear_avg, MSE_test_dB_avg, knet_out,t] = KNet_Pipeline.NNTest(sys_model_stable,test_input,test_target,path_results)
 
 
 

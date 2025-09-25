@@ -15,7 +15,9 @@ from KNet.KalmanNet_nn import KalmanNetNN
 
 from Simulations.Lorenz_Atractor.parameters import m1x_0, m2x_0, m, n,\
 f, h, hRotate, H_Rotate, H_Rotate_inv, Q_structure, R_structure
-
+# 洛伦兹吸引子离散时间模型
+#用于在洛伦兹吸引子（Lorenz Attractor）离散时间模型上评估不同的卡尔曼滤波器及其变体
+# （包括传统扩展卡尔曼滤波器EKF和基于深度学习的卡尔曼网络KalmanNet）的性能
 print("Pipeline Start")
 ################
 ### Get Time ###
@@ -54,6 +56,7 @@ else:
     device = torch.device('cpu')
     print("Using CPU")
 
+#设备选择与数据路径设置
 offset = 0 # offset for the data
 chop = False # whether to chop data sequences into shorter sequences
 path_results = 'KNet/'
@@ -117,8 +120,11 @@ N_T = len(test_input)
 loss_obs = nn.MSELoss(reduction='mean')
 MSE_obs_linear_arr = torch.empty(N_T)# MSE [Linear]
 
+# 将H_Rotate_inv移动到与test_input相同的设备上
+H_Rotate_inv = H_Rotate_inv.to(device)
+
 for j in range(0, N_T): 
-   reversed_target = torch.matmul(H_Rotate_inv, test_input[j])      
+   reversed_target = torch.matmul(H_Rotate_inv, test_input[j])     
    MSE_obs_linear_arr[j] = loss_obs(reversed_target, test_target[j]).item()
 MSE_obs_linear_avg = torch.mean(MSE_obs_linear_arr)
 MSE_obs_dB_avg = 10 * torch.log10(MSE_obs_linear_avg)
@@ -203,6 +209,9 @@ elif switch == 'partial':
    [MSE_test_linear_arr, MSE_test_linear_avg, MSE_test_dB_avg,Knet_out,RunTime] = KNet_Pipeline.NNTest(sys_model_partial, test_input, test_target, path_results)
 
 ###################################################################################
+####  estH模式
+#- 通过最小二乘法从训练数据中估计观测矩阵H
+#- 测试卡尔曼网络在未知观测模型情况下的性能
 elif switch == 'estH':
    print("True Observation matrix H:", H_Rotate)
    ### Least square estimation of H

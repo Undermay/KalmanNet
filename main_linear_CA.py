@@ -1,3 +1,6 @@
+import os
+os.environ['KMP_DUPLICATE_LIB_OK']='TRUE'
+
 import torch
 from datetime import datetime
 
@@ -16,6 +19,7 @@ from Pipelines.Pipeline_EKF import Pipeline_EKF as Pipeline
 
 from Plot import Plot_extended as Plot
 
+# 恒加速度模型 线性 SS 模型
 ################
 ### Get Time ###
 ################
@@ -25,6 +29,8 @@ strToday = today.strftime("%m.%d.%y")
 strNow = now.strftime("%H:%M:%S")
 strTime = strToday + "_" + strNow
 print("Current Time =", strTime)
+
+
 path_results = 'KNet/'
 
 print("Pipeline Start")
@@ -64,17 +70,17 @@ else:
     print("Using CPU")
 
 if(args.randomInit_train or args.randomInit_cv or args.args.randomInit_test):
-   std_gen = 1
+   std_gen = 1 #标准差 std_gen
 else:
    std_gen = 0
 
 if(KnownRandInit_train or KnownRandInit_cv or KnownRandInit_test):
-   std_feed = 0
+   std_feed = 0 #初始协方差标准差 std_feed
 else:
    std_feed = 1
 
 m1x_0 = torch.zeros(m) # Initial State
-m1x_0_cv = torch.zeros(m_cv) # Initial State for CV
+m1x_0_cv = torch.zeros(m_cv) # Initial State for CV CV模型是一种状态维度为2的运动学模型，由 m_cv = 2 定义 恒定速度
 m2x_0 = std_feed * std_feed * torch.eye(m) # Initial Covariance for feeding to filters and KNet
 m2x_0_gen = std_gen * std_gen * torch.eye(m) # Initial Covariance for generating dataset
 m2x_0_cv = std_feed * std_feed * torch.eye(m_cv) # Initial Covariance for CV
@@ -82,10 +88,10 @@ m2x_0_cv = std_feed * std_feed * torch.eye(m_cv) # Initial Covariance for CV
 #############################
 ###  Dataset Generation   ###
 #############################
-### PVA or P
+### PVA or P  CV模型中只计算位置的损失
 Loss_On_AllState = False # if false: only calculate loss on position
 Train_Loss_On_AllState = True # if false: only calculate training loss on position
-CV_model = False # if true: use CV model, else: use CA model
+CV_model = False # if true: use CV model, else: use CA model                  
 
 DatafolderName = 'Simulations/Linear_CA/data/'
 DatafileName = 'decimated_dt1e-2_T100_r0_randnInit.pt'
@@ -102,7 +108,7 @@ if CV_model:
    H_onlyPos = torch.tensor([[1, 0]]).float()
    sys_model = SystemModel(F_CV, Q_CV, H_onlyPos, R_onlyPos, args.T, args.T_test)
    sys_model.InitSequence(m1x_0_cv, m2x_0_cv)# x0 and P0
-else:
+else: #CA模型
    sys_model = SystemModel(F_gen, Q_gen, H_onlyPos, R_onlyPos, args.T, args.T_test)
    sys_model.InitSequence(m1x_0, m2x_0)# x0 and P0
 
@@ -111,7 +117,7 @@ utils.DataGen(args, sys_model_gen, DatafolderName+DatafileName)
 print("Load Original Data")
 [train_input, train_target, cv_input, cv_target, test_input, test_target,train_init,cv_init,test_init] = torch.load(DatafolderName+DatafileName, map_location=device)
 if CV_model:# set state as (p,v) instead of (p,v,a)
-   train_target = train_target[:,0:m_cv,:]
+   train_target = train_target[:,0:m_cv,:] #在第二维上从索引0开始，到索引m_cv结束 进行切片
    train_init = train_init[:,0:m_cv]
    cv_target = cv_target[:,0:m_cv,:]
    cv_init = cv_init[:,0:m_cv]
@@ -131,9 +137,9 @@ print("Compute Loss on All States (if false, loss on position only):", Loss_On_A
 ### Evaluate Kalman Filter ###
 ##############################
 print("Evaluate Kalman Filter")
-if args.randomInit_test and KnownRandInit_test:
+if args.randomInit_test and KnownRandInit_test:   # 当测试集使用随机初始状态且滤波器知道这些初始状态时
    [MSE_KF_linear_arr, MSE_KF_linear_avg, MSE_KF_dB_avg, KF_out] = KFTest(args, sys_model, test_input, test_target, allStates=Loss_On_AllState, randomInit = True, test_init=test_init)
-else: 
+else:   # 其他情况下（固定初始状态或滤波器不知道初始状态）
    [MSE_KF_linear_arr, MSE_KF_linear_avg, MSE_KF_dB_avg, KF_out] = KFTest(args, sys_model, test_input, test_target, allStates=Loss_On_AllState)
 
 ##########################
@@ -148,7 +154,7 @@ KNet_Pipeline = Pipeline(strTime, "KNet", "KNet")
 KNet_Pipeline.setssModel(sys_model)
 KNet_Pipeline.setModel(KNet_model)
 KNet_Pipeline.setTrainingParams(args)
-if (KnownRandInit_train):
+if (KnownRandInit_train): #训练策略
    print("Train KNet with Known Random Initial State")
    print("Train Loss on All States (if false, loss on position only):", Train_Loss_On_AllState)
    [MSE_cv_linear_epoch, MSE_cv_dB_epoch, MSE_train_linear_epoch, MSE_train_dB_epoch] = KNet_Pipeline.NNTrain(sys_model, cv_input, cv_target, train_input, train_target, path_results, MaskOnState=not Train_Loss_On_AllState, randomInit = True, cv_init=cv_init,train_init=train_init)
@@ -157,7 +163,7 @@ else:
    print("Train Loss on All States (if false, loss on position only):", Train_Loss_On_AllState)
    [MSE_cv_linear_epoch, MSE_cv_dB_epoch, MSE_train_linear_epoch, MSE_train_dB_epoch] = KNet_Pipeline.NNTrain(sys_model, cv_input, cv_target, train_input, train_target, path_results, MaskOnState=not Train_Loss_On_AllState)
    
-if (KnownRandInit_test): 
+if (KnownRandInit_test):  #测试策略
    print("Test KNet with Known Random Initial State")
    ## Test Neural Network
    print("Compute Loss on All States (if false, loss on position only):", Loss_On_AllState)

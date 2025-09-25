@@ -14,8 +14,15 @@ from KNet.KalmanNet_nn import KalmanNetNN
 
 from Pipelines.Pipeline_EKF import Pipeline_EKF 
 
-print("Pipeline Start")
+# 这个程序没有生成可视化图表，它专注于：
+# - 规范线性系统模型的数据生成
+# - 卡尔曼滤波器基准评估
+# - KalmanNet神经网络训练与测试
+# - 性能指标计算与保存
+# 如果你想查看轨迹对比图，可以运行 main_linear_CA.py ，它会生成位置、速度、加速度的轨迹可视化图表。
 
+print("Pipeline Start")
+# 规范线性 canonical 模型 线性 SS 模型
 ################
 ### Get Time ###
 ################
@@ -36,7 +43,7 @@ args = config.general_settings()
 args.N_E = 1000
 args.N_CV = 100
 args.N_T = 200
-# init condition
+# init condition 使用固定初始状态    在控制变量的条件下评估滤波器和神经网络的性能
 args.randomInit_train = False
 args.randomInit_cv = False
 args.randomInit_test = False
@@ -108,6 +115,7 @@ if args.randomLength:
 else:
    [train_input, train_target, cv_input, cv_target, test_input, test_target,_,_,_] = torch.load(dataFolderName + dataFileName, map_location=device)
 
+#在卡尔曼滤波框架中，target代表系统的理想无噪声状态，而对应的input数据则是含有测量噪声的观测值，模型的任务就是从观测值中估计出接近target的状态值
 print("trainset size:",train_target.size())
 print("cvset size:",cv_target.size())
 print("testset size:",test_target.size())
@@ -118,10 +126,11 @@ print("testset size:",test_target.size())
 loss_obs = nn.MSELoss(reduction='mean')
 MSE_obs_linear_arr = torch.empty(args.N_T)# MSE [Linear]  
 for i in range(args.N_T):
-   MSE_obs_linear_arr[i] = loss_obs(test_input[i], test_target[i]).item()   
+   MSE_obs_linear_arr[i] = loss_obs(test_input[i], test_target[i]).item()   #对每个样本i，计算观测输入test_input[i]与真实状态test_target[i]之间的误差
 MSE_obs_linear_avg = torch.mean(MSE_obs_linear_arr)
 MSE_obs_dB_avg = 10 * torch.log10(MSE_obs_linear_avg)
-
+###这段代码的核心作用是评估系统观测模型的质量，通过直接比较观测值与真实状态，得到不经过任何滤波处理时的原始观测误差。
+#这一误差值通常作为基线（baseline），用于后续与卡尔曼滤波器和KalmanNet的估计误差进行比较，从而验证滤波算法的有效性和性能提升程度。
 # Standard deviation
 MSE_obs_linear_std = torch.std(MSE_obs_linear_arr, unbiased=True)
 
@@ -135,9 +144,9 @@ print("Observation Noise Floor - STD:", obs_std_dB, "[dB]")
 ### Evaluate Kalman Filter ###
 ##############################
 print("Evaluate Kalman Filter True")
-if args.randomInit_test:
+if args.randomInit_test: #测试集使用随机初始状态
    [MSE_KF_linear_arr, MSE_KF_linear_avg, MSE_KF_dB_avg, KF_out] = KFTest(args, sys_model, test_input, test_target, randomInit = True, test_init=test_init, test_lengthMask=test_lengthMask)
-else: 
+else:  #测试集使用固定初始状态
    [MSE_KF_linear_arr, MSE_KF_linear_avg, MSE_KF_dB_avg, KF_out] = KFTest(args, sys_model, test_input, test_target, test_lengthMask=test_lengthMask)
 
 
@@ -156,16 +165,16 @@ KalmanNet_Pipeline = Pipeline_EKF(strTime, "KNet", "KalmanNet")
 KalmanNet_Pipeline.setssModel(sys_model)
 KalmanNet_Pipeline.setModel(KalmanNet_model)
 KalmanNet_Pipeline.setTrainingParams(args)
-if (args.randomInit_train or args.randomInit_cv or args.randomInit_test):
-   if args.randomLength:
+if (args.randomInit_train or args.randomInit_cv or args.randomInit_test): #检查训练集、验证集或测试集中是否有任一数据集使用随机初始状态
+   if args.randomLength:#序列长度是随机的
       ## Train Neural Network
       [MSE_cv_linear_epoch, MSE_cv_dB_epoch, MSE_train_linear_epoch, MSE_train_dB_epoch] = KalmanNet_Pipeline.NNTrain(sys_model, cv_input, cv_target, train_input, train_target, path_results, randomInit = True, cv_init=cv_init,train_init=train_init,train_lengthMask=train_lengthMask,cv_lengthMask=cv_lengthMask)
       ## Test Neural Network
       [MSE_test_linear_arr, MSE_test_linear_avg, MSE_test_dB_avg,knet_out,RunTime] = KalmanNet_Pipeline.NNTest(sys_model, test_input, test_target, path_results,randomInit=True,test_init=test_init,test_lengthMask=test_lengthMask)
-   else:    
+   else:    #序列长度是固定的
       [MSE_cv_linear_epoch, MSE_cv_dB_epoch, MSE_train_linear_epoch, MSE_train_dB_epoch] = KalmanNet_Pipeline.NNTrain(sys_model, cv_input, cv_target, train_input, train_target, path_results, randomInit = True, cv_init=cv_init,train_init=train_init)
       [MSE_test_linear_arr, MSE_test_linear_avg, MSE_test_dB_avg,knet_out,RunTime] = KalmanNet_Pipeline.NNTest(sys_model, test_input, test_target, path_results,randomInit=True,test_init=test_init)
-else:
+else: 
    if args.randomLength:
       [MSE_cv_linear_epoch, MSE_cv_dB_epoch, MSE_train_linear_epoch, MSE_train_dB_epoch] = KalmanNet_Pipeline.NNTrain(sys_model, cv_input, cv_target, train_input, train_target, path_results,train_lengthMask=train_lengthMask,cv_lengthMask=cv_lengthMask)
       [MSE_test_linear_arr, MSE_test_linear_avg, MSE_test_dB_avg,knet_out,RunTime] = KalmanNet_Pipeline.NNTest(sys_model, test_input, test_target, path_results,test_lengthMask=test_lengthMask)

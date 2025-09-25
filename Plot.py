@@ -345,27 +345,27 @@ class Plot_RTS(Plot_KF):
         T_test = rtsnet_out[0].size()[1]
         x_plt = range(0, T_test)
         if dim==0:#position
-            plt.plot(x_plt, rtsnet_out[0][0,:].detach().numpy(), label=legend[0])
-            plt.plot(x_plt, test_target[0][0,:].detach().numpy(), label=legend[1])
-            plt.plot(x_plt, RTS_out[0][0,:], label=legend[2])
+            plt.plot(x_plt, rtsnet_out[0][0,:].detach().cpu().numpy(), label=legend[0])
+            plt.plot(x_plt, test_target[0][0,:].detach().cpu().numpy(), label=legend[1])
+            plt.plot(x_plt, RTS_out[0][0,:].cpu(), label=legend[2])
             plt.legend(fontsize=font_size)
             plt.xlabel('t', fontsize=font_size)
             plt.ylabel('position', fontsize=font_size)
             plt.savefig(file_name) 
             plt.clf()
         elif dim==1:#velocity
-            plt.plot(x_plt, rtsnet_out[0][1,:].detach().numpy(), label=legend[0])
-            plt.plot(x_plt, test_target[0][1,:].detach().numpy(), label=legend[1])
-            plt.plot(x_plt, RTS_out[0][1,:], label=legend[2])
+            plt.plot(x_plt, rtsnet_out[0][1,:].detach().cpu().numpy(), label=legend[0])
+            plt.plot(x_plt, test_target[0][1,:].detach().cpu().numpy(), label=legend[1])
+            plt.plot(x_plt, RTS_out[0][1,:].cpu(), label=legend[2])
             plt.legend(fontsize=font_size)
             plt.xlabel('t', fontsize=font_size)
             plt.ylabel('velocity', fontsize=font_size)
             plt.savefig(file_name)
             plt.clf()
         elif dim==2:#acceleration
-            plt.plot(x_plt, rtsnet_out[0][2,:].detach().numpy(), label=legend[0])
-            plt.plot(x_plt, test_target[0][2,:].detach().numpy(), label=legend[1])
-            plt.plot(x_plt, RTS_out[0][2,:], label=legend[2])
+            plt.plot(x_plt, rtsnet_out[0][2,:].detach().cpu().numpy(), label=legend[0])
+            plt.plot(x_plt, test_target[0][2,:].detach().cpu().numpy(), label=legend[1])
+            plt.plot(x_plt, RTS_out[0][2,:].cpu(), label=legend[2])
             plt.legend(fontsize=font_size)
             plt.xlabel('t', fontsize=font_size)
             plt.ylabel('acceleration', fontsize=font_size)
@@ -590,7 +590,7 @@ class Plot_extended(Plot_RTS):
         plt.rcParams["figure.constrained_layout.use"]= True
         i=0
         for title in titles:
-            inputs_numpy = inputs[i][0].detach().numpy()
+            inputs_numpy = inputs[i][0].detach().cpu().numpy()
             # gs1.update(wspace=-0.3,hspace=-0.3)
             if(dim==3):
                 plt.rcParams["figure.frameon"] = False
